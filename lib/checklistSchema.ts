@@ -5,6 +5,7 @@ export interface ChecklistItem {
   id: string;
   section: string;
   label: string;
+  prompt?: string; // AI instruction when it differs from the display label
   type: CheckType;
   status: CheckStatus;
   result?: string; // what the auto-check found, or the AI's verdict text
@@ -31,8 +32,9 @@ export const CHECKLIST_TEMPLATE: Omit<ChecklistItem, "status" | "result" | "note
   { id: "content.placeholder", section: "Content & copy", label: "No lorem ipsum / PLACEHOLDER / temp copy", type: "auto" },
   { id: "content.numbers_consistent", section: "Content & copy", label: "Stated counts match actual counts on the page", type: "auto" },
   { id: "content.numbers_correct", section: "Content & copy", label: "Numbers/claims/names/prices factually correct (ground truth)", type: "manual" },
-  { id: "content.disclaimers", section: "Content & copy", label: "Required disclaimers present (configured list)", type: "auto" },
+  { id: "content.disclaimers", section: "Content & copy", label: "Employment disclaimer present if needed", prompt: "Does this page make employment or job-placement claims? If yes, verify a disclaimer stating employment is not guaranteed is present. If it only discusses jobs or careers in a general educational context without promising outcomes, return pass.", type: "ai" },
   { id: "content.trademark_symbols", section: "Content & copy", label: "Trademark symbols (™/®) applied consistently (configured list)", type: "auto" },
+  { id: "content.trademark_review", section: "Content & copy", label: "Review the page manually: are there any brand names, product names, or phrases that need a ™ or ® symbol that aren't covered by the auto-check above?", type: "manual" },
   { id: "content.brand_voice", section: "Content & copy", label: "Brand voice / tone consistent", type: "ai" },
 
   // Structure / HTML

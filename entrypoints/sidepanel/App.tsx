@@ -34,22 +34,22 @@ export default function App() {
 
   async function runAutoChecks() {
     setAutoRunning(true);
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (!tab.id) {
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!tab.id) return;
+      setPageInfo({ url: tab.url ?? "", name: tab.title ?? "" });
+      const results = await browser.tabs.sendMessage(tab.id, { type: "RUN_AUTO_CHECKS" });
+      setItems((prev) =>
+        prev.map((item) => {
+          const found = results?.find((r: any) => r.id === item.id);
+          return found
+            ? { ...item, status: found.status, result: found.result, timestamp: new Date().toISOString() }
+            : item;
+        })
+      );
+    } finally {
       setAutoRunning(false);
-      return;
     }
-    setPageInfo({ url: tab.url ?? "", name: tab.title ?? "" });
-    const results = await browser.tabs.sendMessage(tab.id, { type: "RUN_AUTO_CHECKS" });
-    setItems((prev) =>
-      prev.map((item) => {
-        const found = results?.find((r: any) => r.id === item.id);
-        return found
-          ? { ...item, status: found.status, result: found.result, timestamp: new Date().toISOString() }
-          : item;
-      })
-    );
-    setAutoRunning(false);
   }
 
   async function handleStartAudit() {
@@ -235,7 +235,7 @@ function WizardStep({
 
     const verdict = await browser.runtime.sendMessage({
       type: "RUN_AI_CHECK",
-      payload: { checkId: item.id, instructions: item.label, pageStructure },
+      payload: { checkId: item.id, instructions: item.prompt ?? item.label, pageStructure },
     });
 
     const issues: string[] = verdict.issues ?? [];

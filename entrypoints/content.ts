@@ -1,7 +1,7 @@
 // Injected into the page being audited. Runs every "auto" check from the
 // checklist and reports results back to the side panel via messaging.
 
-import { TRADEMARK_TERMS, REQUIRED_DISCLAIMERS } from "@/lib/siteConfig";
+import { TRADEMARK_TERMS } from "@/lib/siteConfig";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -151,19 +151,6 @@ function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
 
-function checkDisclaimers(): AutoCheckResult {
-  const id = "content.disclaimers";
-  const text = document.body.innerText.toLowerCase();
-  const missing = REQUIRED_DISCLAIMERS.filter((d) => !text.includes(d.toLowerCase()));
-  return {
-    id,
-    status: missing.length === 0 ? "pass" : "fail",
-    result:
-      missing.length === 0
-        ? "All configured required disclaimers found on the page."
-        : `Missing: ${missing.join(", ")}. (Edit lib/siteConfig.ts if this page genuinely doesn't need these.)`,
-  };
-}
 
 function checkFaqMatch(): AutoCheckResult {
   const id = "geo.faq_match";
@@ -228,7 +215,6 @@ function runAutoChecks(): AutoCheckResult[] {
   results.push(checkDuplicateComponents(siblingGroups));
   results.push(checkStatedCounts(siblingGroups));
   results.push(checkTrademarkSymbols());
-  results.push(checkDisclaimers());
 
   // --- Structure: H1 count ---
   const h1s = [...document.querySelectorAll("h1")];

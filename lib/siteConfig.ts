@@ -1,13 +1,8 @@
 // Edit these lists per site/brand before running an audit on a different property.
-// These power two fully rule-based checks: trademark symbol consistency and
-// required-disclaimer presence. Both are exact-text checks, on purpose, no AI
-// guessing about what's "required" or which symbol belongs to which term.
+// TRADEMARK_TERMS powers the auto symbol-consistency check (exact text match).
+// The disclaimer check is now AI-handled — no keyword list needed here.
 
 export const TRADEMARK_TERMS: { term: string; symbol: string }[] = [
   { term: "Skills to Jobs", symbol: "®" },
   { term: "Get Skills. Get Creds. Get Jobs.", symbol: "™" },
-];
-
-export const REQUIRED_DISCLAIMERS: string[] = [
-  "Employment not guaranteed",
 ];
