@@ -3,7 +3,7 @@ import { CHECKLIST_TEMPLATE, type ChecklistItem, type PageAudit } from "@/lib/ch
 import { exportAuditToPdf } from "@/lib/pdfExport";
 import "./style.css";
 
-type Phase = "idle" | "auto" | "wizard" | "done";
+type Phase = "idle" | "auto" | "wizard" | "pagespeed" | "manual" | "done";
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -14,6 +14,7 @@ export default function App() {
   const [builtBy, setBuiltBy] = useState("");
   const [stepIndex, setStepIndex] = useState(0);
   const [autoRunning, setAutoRunning] = useState(false);
+  const [autoError, setAutoError] = useState<string | null>(null);
 
   useEffect(() => {
     browser.storage.local.get(["builtBy"]).then((stored) => {
@@ -22,31 +23,45 @@ export default function App() {
   }, []);
 
   const autoItems = items.filter((i) => i.type === "auto");
-  const guidedItems = items.filter((i) => i.type !== "auto");
+  const aiItems = items.filter((i) => i.type === "ai");
+  const manualItems = items.filter((i) => i.type === "manual");
   const autoHasIssues = autoItems.some((i) => i.status === "fail");
-  const currentItem = guidedItems[stepIndex];
+  const currentItem = phase === "manual" ? manualItems[stepIndex] : aiItems[stepIndex];
 
-  // 1 conceptual step for the whole automated bucket, plus one per guided item.
-  const totalOverallSteps = 1 + guidedItems.length;
+  // Step 1: auto. Steps 2…N: AI checks. Step N+1: PageSpeed. Steps N+2…: manual checks.
+  const totalOverallSteps = 1 + aiItems.length + 1 + manualItems.length;
   const currentOverallStep =
-    phase === "idle" ? 0 : phase === "auto" ? 1 : phase === "wizard" ? 2 + stepIndex : totalOverallSteps;
+    phase === "idle" ? 0
+    : phase === "auto" ? 1
+    : phase === "wizard" ? 2 + stepIndex
+    : phase === "pagespeed" ? 1 + aiItems.length + 1
+    : phase === "manual" ? 1 + aiItems.length + 1 + 1 + stepIndex
+    : totalOverallSteps;
   const progressPct = Math.min(100, Math.round((currentOverallStep / totalOverallSteps) * 100));
 
   async function runAutoChecks() {
     setAutoRunning(true);
+    setAutoError(null);
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
       if (!tab.id) return;
       setPageInfo({ url: tab.url ?? "", name: tab.title ?? "" });
       const results = await browser.tabs.sendMessage(tab.id, { type: "RUN_AUTO_CHECKS" });
+      if (!results || !Array.isArray(results) || results.length === 0) {
+        setAutoError("The extension couldn't read this page. Try refreshing the page, then re-run the audit.");
+        return;
+      }
       setItems((prev) =>
         prev.map((item) => {
-          const found = results?.find((r: any) => r.id === item.id);
+          const found = results.find((r: any) => r.id === item.id);
           return found
             ? { ...item, status: found.status, result: found.result, timestamp: new Date().toISOString() }
             : item;
         })
       );
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setAutoError(`Could not run checks on this page: ${detail}`);
     } finally {
       setAutoRunning(false);
     }
@@ -62,10 +77,19 @@ export default function App() {
   }
 
   function goNext() {
-    if (stepIndex + 1 < guidedItems.length) {
-      setStepIndex(stepIndex + 1);
-    } else {
-      setPhase("done");
+    if (phase === "wizard") {
+      if (stepIndex + 1 < aiItems.length) {
+        setStepIndex(stepIndex + 1);
+      } else {
+        setStepIndex(0);
+        setPhase("pagespeed");
+      }
+    } else if (phase === "manual") {
+      if (stepIndex + 1 < manualItems.length) {
+        setStepIndex(stepIndex + 1);
+      } else {
+        setPhase("done");
+      }
     }
   }
 
@@ -130,7 +154,16 @@ export default function App() {
             {autoRunning ? "Scanning the page…" : "Here's what the automated scan found"}
           </h3>
 
-          {!autoRunning && (
+          {autoError && (
+            <div className="result-box result-issue">
+              <div>{autoError}</div>
+              <button className="btn btn-secondary" style={{ marginTop: "12px" }} onClick={runAutoChecks}>
+                Try Again
+              </button>
+            </div>
+          )}
+
+          {!autoRunning && !autoError && (
             <>
               <ul className="check-list">
                 {autoItems.map((i) => (
@@ -170,11 +203,41 @@ export default function App() {
         </div>
       )}
 
+      {phase === "pagespeed" && (
+        <PageSpeedStep
+          stepNumber={totalOverallSteps}
+          totalSteps={totalOverallSteps}
+          pageUrl={pageInfo.url}
+          onComplete={(desktop, mobile) => {
+            const best = desktop.score ?? mobile.score;
+            updateItem("images.lighthouse", {
+              status: best !== null && best >= 90 ? "pass" : "fail",
+              result: desktop.error
+                ? `PageSpeed error: ${desktop.error}`
+                : `Desktop: ${desktop.score}/100 | Mobile: ${mobile.score}/100`,
+            });
+            setStepIndex(0);
+            setPhase("manual");
+          }}
+        />
+      )}
+
       {phase === "wizard" && currentItem && (
         <WizardStep
           key={currentItem.id}
           item={currentItem}
           stepNumber={2 + stepIndex}
+          totalSteps={totalOverallSteps}
+          onResolve={resolveCurrent}
+          onSkip={skipCurrent}
+        />
+      )}
+
+      {phase === "manual" && currentItem && (
+        <WizardStep
+          key={currentItem.id}
+          item={currentItem}
+          stepNumber={1 + aiItems.length + 1 + 1 + stepIndex}
           totalSteps={totalOverallSteps}
           onResolve={resolveCurrent}
           onSkip={skipCurrent}
@@ -355,6 +418,127 @@ function WizardStep({
               </div>
             </>
           )}
+        </>
+      )}
+    </div>
+  );
+}
+
+interface PageSpeedMetric { label: string; value: string; score: number | null; }
+interface PageSpeedResult { score: number | null; metrics: PageSpeedMetric[]; error?: string; }
+
+function PageSpeedStep({
+  stepNumber,
+  totalSteps,
+  pageUrl,
+  onComplete,
+}: {
+  stepNumber: number;
+  totalSteps: number;
+  pageUrl: string;
+  onComplete: (desktop: PageSpeedResult, mobile: PageSpeedResult) => void;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [desktop, setDesktop] = useState<PageSpeedResult | null>(null);
+  const [mobile, setMobile] = useState<PageSpeedResult | null>(null);
+
+  function runBoth() {
+    setLoading(true);
+    setDesktop(null);
+    setMobile(null);
+    const isStaging = /\.webflow\.io$|^staging\.|^preview\.|localhost/.test(new URL(pageUrl).hostname);
+    if (isStaging) {
+      const err: PageSpeedResult = { score: null, metrics: [], error: "Staging URL — PageSpeed only works on live domains." };
+      setDesktop(err);
+      setMobile(err);
+      setLoading(false);
+      return;
+    }
+    const url = pageUrl.split("?")[0].split("#")[0];
+    Promise.all([
+      browser.runtime.sendMessage({ type: "RUN_PAGESPEED", url, strategy: "desktop" }) as Promise<PageSpeedResult>,
+      browser.runtime.sendMessage({ type: "RUN_PAGESPEED", url, strategy: "mobile" }) as Promise<PageSpeedResult>,
+    ]).then(([d, m]) => {
+      setDesktop(d);
+      setMobile(m);
+      setLoading(false);
+    });
+  }
+
+  useEffect(() => { runBoth(); }, []);
+
+  function scoreColor(s: number | null) {
+    if (s === null) return "#888";
+    if (s >= 90) return "#16a34a";
+    if (s >= 50) return "#d97706";
+    return "#dc2626";
+  }
+
+  function metricIcon(s: number | null) {
+    if (s === null) return "—";
+    if (s >= 0.9) return "✅";
+    if (s >= 0.5) return "⚠️";
+    return "❌";
+  }
+
+  const bothPassing = (desktop?.score ?? 0) >= 90 && (mobile?.score ?? 0) >= 90;
+  const hasError = desktop?.error || mobile?.error;
+
+  function ScoreBlock({ result, label }: { result: PageSpeedResult; label: string }) {
+    return (
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
+          <span style={{ fontSize: 40, fontWeight: 700, lineHeight: 1, color: scoreColor(result.score) }}>
+            {result.score ?? "—"}
+          </span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "#444" }}>{label}</span>
+        </div>
+        <ul className="check-list">
+          {result.metrics.map((m) => (
+            <li key={m.label} className="check-row">
+              <span className="check-icon">{metricIcon(m.score)}</span>
+              <div>
+                <div className="check-label">{m.label}</div>
+                <div className="check-result">{m.value}</div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
+  return (
+    <div className="step">
+      <p className="step-meta">Step {stepNumber} of {totalSteps} — Performance</p>
+      <h3 className="step-title">{loading ? "Running PageSpeed analysis…" : "PageSpeed Insights"}</h3>
+      {loading && <p className="hint">Running desktop + mobile analysis in parallel, takes 15–20 seconds.</p>}
+
+      {!loading && hasError && (
+        <div className="result-box result-issue">
+          <div>{desktop?.error || mobile?.error}</div>
+          <button className="btn btn-primary btn-block" style={{ marginTop: 12 }}
+            onClick={() => onComplete(desktop!, mobile!)}>
+            Skip →
+          </button>
+        </div>
+      )}
+
+      {!loading && !hasError && desktop && mobile && (
+        <>
+          <ScoreBlock result={desktop} label="Desktop" />
+          <ScoreBlock result={mobile} label="Mobile" />
+
+          {!bothPassing && (
+            <p className="hint">One or more scores are below 90 — review the metrics above before launch.</p>
+          )}
+
+          <div className="btn-row">
+            <button className="btn btn-secondary" onClick={runBoth}>Re-run</button>
+            <button className="btn btn-primary" onClick={() => onComplete(desktop, mobile)}>
+              {bothPassing ? "All good — Finish →" : "Continue Anyway →"}
+            </button>
+          </div>
         </>
       )}
     </div>

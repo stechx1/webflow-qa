@@ -1,4 +1,4 @@
-export async function callOpenAI(apiKey: string, prompt: string): Promise<string> {
+export async function callOpenAI(apiKey: string, prompt: string, model = "gpt-4o-mini"): Promise<string> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -6,7 +6,7 @@ export async function callOpenAI(apiKey: string, prompt: string): Promise<string
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "gpt-4.1-mini", // swap for whichever current OpenAI model you want to use
+      model,
       messages: [{ role: "user", content: prompt }],
     }),
   });

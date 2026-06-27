@@ -1,4 +1,4 @@
-export type CheckType = "auto" | "ai" | "manual";
+export type CheckType = "auto" | "ai" | "manual" | "pagespeed";
 export type CheckStatus = "pending" | "pass" | "fail" | "skipped";
 
 export interface ChecklistItem {
@@ -58,7 +58,7 @@ export const CHECKLIST_TEMPLATE: Omit<ChecklistItem, "status" | "result" | "note
   { id: "geo.schema_type", section: "AEO / GEO", label: "Correct schema type (Article, FAQPage, etc.)", type: "auto" },
   { id: "geo.faq_match", section: "AEO / GEO", label: "FAQ schema matches visible on-page text (exact compare)", type: "auto" },
   { id: "geo.rich_results", section: "AEO / GEO", label: "Schema validated in Google Rich Results Test, zero errors", type: "manual" },
-  { id: "geo.quotable", section: "AEO / GEO", label: "Key facts/stats written as plain, quotable sentences", type: "ai" },
+  { id: "geo.quotable", section: "AEO / GEO", label: "Key facts/stats are sourced", prompt: "From the body text, identify any specific numbers, statistics, percentages, or dollar amounts used as factual claims (e.g. '94% job placement', '$58k average salary', '500+ employers'). Ignore copyright notices, dates, step numbers, and navigation labels. If no such claims exist, return pass noting there is nothing to source. If claims exist, check whether each one has an adjacent source, citation, or supporting link nearby in the text. Return fail listing any specific unsourced claims.", type: "ai" },
 
   // Broken links
   { id: "links.status_codes", section: "Broken links", label: "No broken links / 404s (internal + external)", type: "auto" },
@@ -70,7 +70,7 @@ export const CHECKLIST_TEMPLATE: Omit<ChecklistItem, "status" | "result" | "note
   { id: "images.alt_text", section: "Images & performance", label: "Every meaningful image has descriptive alt text", type: "auto" },
   { id: "images.format", section: "Images & performance", label: "Images compressed, served as WebP, responsive sizes on", type: "auto" },
   { id: "images.loading", section: "Images & performance", label: "Hero image eager/high priority, rest lazy-loaded", type: "auto" },
-  { id: "images.lighthouse", section: "Images & performance", label: "Lighthouse Performance + SEO green (>=90 mobile)", type: "auto" },
+  { id: "images.lighthouse", section: "Images & performance", label: "Lighthouse Performance ≥90 mobile (PageSpeed Insights)", type: "pagespeed" },
 
   // Responsive & cross-browser
   { id: "responsive.breakpoints", section: "Responsive & cross-browser", label: "Correct at desktop / tablet / mobile breakpoints", type: "manual" },

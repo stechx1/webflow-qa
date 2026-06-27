@@ -13,7 +13,8 @@ export default defineConfig({
     host_permissions: [
       "https://api.anthropic.com/*",
       "https://api.openai.com/*",
-      "https://www.googleapis.com/*" // PageSpeed Insights
+      "https://www.googleapis.com/*", // PageSpeed Insights
+      "<all_urls>" // needed for broken-link HEAD requests from background
     ],
     action: {}
   }

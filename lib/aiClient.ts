@@ -7,6 +7,7 @@ export interface PageStructure {
   headings: { level: string; text: string }[];
   navLinks: string[];
   bodyText: string;
+  pageLinks?: { text: string; href: string }[];
 }
 
 export interface AiCheckRequest {
@@ -23,9 +24,10 @@ export interface AiCheckVerdict {
 }
 
 export async function runAiCheck(request: AiCheckRequest): Promise<AiCheckVerdict> {
-  const settings = await browser.storage.local.get(["aiProvider", "apiKey"]);
+  const settings = await browser.storage.local.get(["aiProvider", "apiKey", "aiModel"]);
   const provider = settings.aiProvider as AiProvider | undefined;
   const apiKey = settings.apiKey as string | undefined;
+  const model = settings.aiModel as string | undefined;
 
   if (!provider || !apiKey) {
     return {
@@ -38,7 +40,9 @@ export async function runAiCheck(request: AiCheckRequest): Promise<AiCheckVerdic
   const prompt = buildPrompt(request);
 
   try {
-    const raw = provider === "anthropic" ? await callClaude(apiKey, prompt) : await callOpenAI(apiKey, prompt);
+    const raw = provider === "anthropic"
+      ? await callClaude(apiKey, prompt, model)
+      : await callOpenAI(apiKey, prompt, model);
     return parseVerdict(raw);
   } catch (err) {
     return {
@@ -50,27 +54,41 @@ export async function runAiCheck(request: AiCheckRequest): Promise<AiCheckVerdic
 }
 
 function buildPrompt(request: AiCheckRequest): string {
-  const { headings, navLinks, bodyText } = request.pageStructure;
+  const { headings, navLinks, bodyText, pageLinks } = request.pageStructure;
 
-  return [
+  const lines = [
     "You are reviewing a webpage for a QA checklist. Respond ONLY with JSON, no preamble, no markdown fences.",
     `Check: ${request.instructions}`,
     "",
     "IMPORTANT CONTEXT ABOUT THIS PAGE'S STRUCTURE, READ CAREFULLY BEFORE JUDGING:",
     "- NAVIGATION below is sidebar/menu/nav labels, not body content claims. A word appearing once in navigation and once in a heading or body text is NORMAL and is NOT a duplicate, do not flag it as repeated content.",
     "- HEADINGS are titles, labels, and CTAs. Short fragments are normal and intentional in headings (e.g. 'Train for it.' as a heading is a stylistic choice, not a grammar error). Do not apply body-text grammar standards to headings.",
-    "- BODY TEXT is the actual paragraph/sentence content. This is where grammar, clarity, and factual consistency should be judged most strictly.",
+    "- PAGE CONTENT and HEADINGS are extracted via browser innerText. In Webflow, headings are often split across multiple styled <span> elements with no HTML whitespace between them — these render visually correct via CSS but the extracted text may show words joined together (e.g. 'job-readytraining' or 'builtbyTechnicians'). This is a DOM extraction artifact, NOT a real spelling or spacing error. Do NOT flag any heading for missing spaces between words.",
+    "- LINKS lists all hyperlinks on the page. For citation/sourcing checks, if a claim has a nearby link in the LINKS list, treat it as sourced.",
     "- Only flag something as duplicated or inconsistent if it appears more than once WITHIN THE SAME category (e.g. two body sentences contradicting each other), not across categories (nav vs heading vs body).",
     "",
     `NAVIGATION (${navLinks.length} items): ${navLinks.join(", ") || "none"}`,
     "",
     `HEADINGS:\n${headings.map((h) => `[${h.level}] ${h.text}`).join("\n") || "none"}`,
     "",
-    `BODY TEXT:\n${bodyText.slice(0, 6000)}`,
+    `PAGE CONTENT:\n${bodyText}`,
+  ];
+
+  if (pageLinks && pageLinks.length > 0) {
+    lines.push(
+      "",
+      `LINKS (${pageLinks.length} hyperlinks on the page):`,
+      pageLinks.map((l) => `- "${l.text}" → ${l.href}`).join("\n")
+    );
+  }
+
+  lines.push(
     "",
     'Respond with this exact JSON shape: {"status": "pass" | "warning" | "fail", "issues": string[], "suggestions": string[]}',
     "Each issue/suggestion should be a short, standalone sentence. Don't repeat the same point in both issues and suggestions.",
-  ].join("\n");
+  );
+
+  return lines.join("\n");
 }
 
 function parseVerdict(raw: string): AiCheckVerdict {

@@ -81,7 +81,36 @@ function checkDuplicateComponents(groups: Map<string, Element[]>): AutoCheckResu
 function checkStatedCounts(groups: Map<string, Element[]>): AutoCheckResult {
   const id = "content.numbers_consistent";
   const introText = document.body.innerText.slice(0, 1500);
-  const countMatch = introText.match(/\b(\d+)\s+([a-zA-Z]+)\b/);
+
+  // Match number + word pairs, then filter out non-count numbers before picking one.
+  // Require the word to be at least 3 letters so single-letter units (e.g. "m", "k") don't slip through.
+  const candidates = [...introText.matchAll(/\b(\d{1,5})\s+([a-zA-Z]{3,})\b/g)];
+
+  const countMatch = candidates.find((m) => {
+    const num = parseInt(m[1], 10);
+    const pos = m.index!;
+
+    if (num < 2) return false; // "1 thing" is never a count claim
+
+    // Trailing digits of a comma-grouped number (e.g. the "230" in "58,230")
+    if (pos > 0 && introText[pos - 1] === ",") return false;
+
+    // Currency: $ appears anywhere in the token immediately before these digits
+    // Handles "$230", "~$58,230", "$1,230" etc.
+    const before = introText.slice(Math.max(0, pos - 20), pos);
+    if (/\$[\d,]*$/.test(before)) return false;
+
+    // Percentage: digit immediately followed by %
+    if (introText[pos + m[1].length] === "%") return false;
+
+    // Abbreviated thousands/millions used as a unit: "50k", "2M", "1B"
+    if (/^[kKmMbBxX]/.test(m[2])) return false;
+
+    // Calendar years are not count claims
+    if (num >= 2000 && num <= 2099) return false;
+
+    return true;
+  });
 
   if (!countMatch) {
     return { id, status: "pass", result: "No stated count (e.g. '12 industries') found near the top of the page." };
@@ -152,6 +181,97 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 
+function checkEyebrowsAndStats(): AutoCheckResult {
+  const id = "structure.eyebrows";
+  const issues: string[] = [];
+
+  // Stat pattern: heading whose text is primarily a number/stat value.
+  // e.g. "94%", "$58k", "$50k–$110k", "500+", "#1", "~$58,230"
+  const statPattern = /^[~#\$£€]?[\d,]+[kKmMbBxX%\+]?(\s*[-–—]\s*[\$£€]?[\d,]+[kKmMbBxX%\+]?)?(\s+\w{1,12}){0,2}\s*$/;
+
+  for (const h of document.querySelectorAll("h2,h3,h4,h5,h6")) {
+    const text = (h.textContent || "").trim();
+    if (!text) continue;
+
+    if (statPattern.test(text)) {
+      issues.push(`<${h.tagName.toLowerCase()}> wraps a stat number: "${text.slice(0, 50)}"`);
+      continue;
+    }
+
+    // Eyebrow pattern: all-caps short text immediately before another heading.
+    const letters = text.replace(/[^a-zA-Z]/g, "");
+    const isAllCaps = letters.length > 0 && letters === letters.toUpperCase();
+    if (isAllCaps && text.length <= 40) {
+      const next = h.nextElementSibling;
+      const isBeforeHeading =
+        next && (/^H[1-6]$/.test(next.tagName) || next.querySelector("h1,h2,h3,h4,h5,h6") !== null);
+      if (isBeforeHeading) {
+        issues.push(`<${h.tagName.toLowerCase()}> used as an eyebrow label: "${text}"`);
+      }
+    }
+  }
+
+  return {
+    id,
+    status: issues.length === 0 ? "pass" : "fail",
+    result:
+      issues.length === 0
+        ? "No stat numbers or eyebrow labels found misused as headings."
+        : `${issues.length} heading(s) look like stat numbers or eyebrow labels: ${issues.slice(0, 5).join("; ")}`,
+  };
+}
+
+function checkTableCellHeadings(): AutoCheckResult {
+  const id = "structure.table_cells";
+
+  // Headings inside actual <td> or <th> cells are unambiguously wrong markup.
+  const inCells = [...document.querySelectorAll("td h1,td h2,td h3,td h4,th h1,th h2,th h3,th h4")];
+  if (inCells.length === 0) {
+    return { id, status: "pass", result: "No headings found inside table cells." };
+  }
+
+  const examples = inCells.slice(0, 5).map(
+    (h) => `<${h.tagName.toLowerCase()}> "${(h.textContent || "").trim().slice(0, 40)}"`
+  );
+  return {
+    id,
+    status: "fail",
+    result: `${inCells.length} heading(s) found inside table cells — use <td>/<th> text directly instead: ${examples.join("; ")}`,
+  };
+}
+
+
+async function checkSitemap(): Promise<AutoCheckResult> {
+  const id = "seo.sitemap";
+  const isStaging = /\.webflow\.io$|^staging\.|^preview\./.test(location.hostname);
+  if (isStaging) {
+    return { id, status: "pass", result: `Staging domain — sitemap check skipped. Re-verify on the live URL.` };
+  }
+  try {
+    const sitemapUrl = new URL("/sitemap.xml", location.href).href;
+    const res = await fetch(sitemapUrl);
+    if (!res.ok) {
+      return { id, status: "fail", result: `Sitemap not found at /sitemap.xml (HTTP ${res.status}).` };
+    }
+    const xml = await res.text();
+    const url = location.href.split("?")[0].split("#")[0].replace(/\/+$/, "");
+    const found = xml.includes(url) || xml.includes(url + "/");
+    return {
+      id,
+      status: found ? "pass" : "fail",
+      result: found
+        ? "Page URL found in sitemap.xml."
+        : "Page URL not found in sitemap.xml — check it's published and the sitemap is up to date.",
+    };
+  } catch (err) {
+    return {
+      id,
+      status: "fail",
+      result: `Could not fetch sitemap: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 function checkFaqMatch(): AutoCheckResult {
   const id = "geo.faq_match";
   const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
@@ -196,7 +316,97 @@ function checkFaqMatch(): AutoCheckResult {
   };
 }
 
-function runAutoChecks(): AutoCheckResult[] {
+async function checkLiveRetest(): Promise<AutoCheckResult> {
+  const id = "publish.live_retest";
+  const isStaging = /\.webflow\.io(:\d+)?$|^staging\.|^preview\./.test(location.hostname);
+
+  if (!isStaging) {
+    // Already on live — verify inline, no fetch needed
+    const canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    const here = location.href.split("#")[0].split("?")[0].replace(/\/+$/, "");
+    const canonHref = (canonical?.getAttribute("href") ?? "");
+    const resolvedCanon = canonHref ? new URL(canonHref, location.href).href.split("#")[0].split("?")[0].replace(/\/+$/, "") : "";
+    const canonOk = !!canonHref && resolvedCanon === here;
+    const hasSchema = document.querySelectorAll('script[type="application/ld+json"]').length > 0;
+
+    const issues: string[] = [];
+    if (!canonHref) issues.push("canonical tag missing");
+    else if (!canonOk) issues.push(`canonical points to ${canonHref} (not self)`);
+    if (!hasSchema) issues.push("no JSON-LD schema found");
+
+    if (issues.length === 0) {
+      return { id, status: "pass", result: `Live URL verified: canonical is self-referencing and schema is present.` };
+    }
+    return { id, status: "fail", result: issues.join("; ") };
+  }
+
+  // On staging — look up the live URL from the canonical tag and fetch it via background
+  const canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+  const liveUrl = canonicalEl?.href ?? "";
+  if (!liveUrl) {
+    return { id, status: "fail", result: "No canonical tag found — can't determine the live URL to re-test." };
+  }
+  const liveHost = (() => { try { return new URL(liveUrl).hostname; } catch { return ""; } })();
+  if (/\.webflow\.io(:\d+)?$|^staging\.|^preview\./.test(liveHost)) {
+    return { id, status: "fail", result: `Canonical points to another staging domain (${liveUrl}), not a live URL.` };
+  }
+
+  try {
+    const { status, result } = await browser.runtime.sendMessage({ type: "FETCH_LIVE_PAGE", url: liveUrl });
+    return { id, status, result };
+  } catch (err) {
+    return { id, status: "fail", result: `Live re-test failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+async function checkBrokenLinks(): Promise<AutoCheckResult> {
+  const id = "links.status_codes";
+
+  const seen = new Set<string>();
+  for (const a of document.querySelectorAll("a[href]")) {
+    const href = a.getAttribute("href") || "";
+    if (!href || href === "#" || /^(javascript|mailto|tel|data):/i.test(href)) continue;
+    try {
+      const resolved = new URL(href, location.href).href.split("#")[0];
+      if (resolved) seen.add(resolved);
+    } catch {
+      // skip malformed URLs
+    }
+  }
+
+  const urls = [...seen].slice(0, 60);
+  if (urls.length === 0) {
+    return { id, status: "pass", result: "No links found on the page to check." };
+  }
+
+  let results: { url: string; status: number | null; error?: string }[];
+  try {
+    results = await browser.runtime.sendMessage({ type: "CHECK_LINKS", urls });
+  } catch (err) {
+    return { id, status: "fail", result: `Link checker could not run: ${err instanceof Error ? err.message : String(err)}` };
+  }
+
+  const broken = results.filter((r) => r.status !== null && r.status >= 400);
+  const unverified = results.filter((r) => r.status === null);
+  const ok = results.length - broken.length - unverified.length;
+
+  if (broken.length === 0) {
+    const note = unverified.length > 0 ? `, ${unverified.length} couldn't be verified (timeout or network block)` : "";
+    return { id, status: "pass", result: `Checked ${urls.length} link(s): ${ok} OK${note}.` };
+  }
+
+  const list = broken.slice(0, 5).map((r) => {
+    const short = r.url.replace(/^https?:\/\/[^/]+/, "").slice(0, 60) || r.url.slice(0, 60);
+    return `${short} (${r.status})`;
+  });
+  return {
+    id,
+    status: "fail",
+    result: `${broken.length} broken link(s) found: ${list.join(", ")}${broken.length > 5 ? ` … and ${broken.length - 5} more` : ""}`,
+  };
+}
+
+async function runAutoChecks(): Promise<AutoCheckResult[]> {
   const results: AutoCheckResult[] = [];
   const siblingGroups = groupSiblingsByParentAndClass();
 
@@ -224,6 +434,12 @@ function runAutoChecks(): AutoCheckResult[] {
     result: `Found ${h1s.length} H1${h1s.length === 1 ? "" : "s"}: ${h1s.map((h) => h.textContent?.trim()).join(" | ") || "none"}`,
   });
 
+  // --- Structure: eyebrow labels and stat numbers misused as headings ---
+  results.push(checkEyebrowsAndStats());
+
+  // --- Structure: headings inside table cells ---
+  results.push(checkTableCellHeadings());
+
   // --- Structure: heading hierarchy (rough check, flags H3 before any H2) ---
   const headings = [...document.querySelectorAll("h1,h2,h3")].map((h) => h.tagName);
   let hierarchyOk = true;
@@ -241,8 +457,8 @@ function runAutoChecks(): AutoCheckResult[] {
   // --- Structure: dead/placeholder CTA links ---
   const allLinks = [...document.querySelectorAll("a")];
   const suspiciousLinks = allLinks.filter((a) => {
-    const href = a.getAttribute("href");
-    return !href || href === "#" || a.href.includes("webflow.io");
+    const href = a.getAttribute("href") ?? "";
+    return !href || href === "#" || href.includes("webflow.io");
   });
   results.push({
     id: "structure.cta",
@@ -259,9 +475,12 @@ function runAutoChecks(): AutoCheckResult[] {
   });
   results.push({
     id: "links.staging",
-    status: suspiciousLinks.filter((a) => a.href.includes("webflow.io")).length === 0 ? "pass" : "fail",
+    status: suspiciousLinks.filter((a) => (a.getAttribute("href") ?? "").includes("webflow.io")).length === 0 ? "pass" : "fail",
     result: "See structure.cta for detail.",
   });
+
+  // --- Broken links: HEAD-check every unique URL via background (bypasses CORS) ---
+  results.push(await checkBrokenLinks());
 
   // --- SEO: title length ---
   const title = document.title || "";
@@ -320,6 +539,9 @@ function runAutoChecks(): AutoCheckResult[] {
     status: ogImage ? "pass" : "fail",
     result: ogImage ? `${ogImage.content} (existence only, not yet verified to load or be 1200x630)` : "MISSING",
   });
+
+  // --- SEO: sitemap ---
+  results.push(await checkSitemap());
 
   // --- AEO/GEO: JSON-LD presence + type ---
   const jsonLdScripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
@@ -400,6 +622,9 @@ function runAutoChecks(): AutoCheckResult[] {
   // --- Accessibility: contrast (real check, not a placeholder) ---
   results.push(checkContrast());
 
+  // --- Final publish: re-test canonical + schema on the live URL ---
+  results.push(await checkLiveRetest());
+
   return results;
 }
 
@@ -470,13 +695,13 @@ function contrastRatio(a: [number, number, number, number], b: [number, number, 
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-// Structured scrape for AI checks. Instead of one flattened blob of text
-// (which is what caused the AI to confuse a sidebar nav label for a
-// duplicated content claim), this labels what's navigation, what's a
-// heading, and what's actual body copy, so the AI prompt can tell it apart.
+
 function getPageStructure() {
   const headings = [...document.querySelectorAll("h1,h2,h3,h4")]
-    .map((h) => ({ level: h.tagName.toLowerCase(), text: (h.textContent || "").trim() }))
+    .map((h) => ({
+      level: h.tagName.toLowerCase(),
+      text: (h.innerText || "").replace(/[​-‍﻿­]/g, "").replace(/\n+/g, " ").trim(),
+    }))
     .filter((h) => h.text);
 
   // Layer 1: semantic tags + ARIA role + Webflow's w-nav classes + class-name heuristic
@@ -509,9 +734,18 @@ function getPageStructure() {
 
   const navLinks = [...new Set([...selectorLinks, ...densityLinks])];
 
+  // All non-nav, non-placeholder links on the page — used by AI to verify citations.
+  const navLinkSet = new Set(navLinks);
+  const pageLinks = [...document.querySelectorAll("body a[href]")]
+    .map((a) => ({ text: (a.textContent || "").trim(), href: a.getAttribute("href") || "" }))
+    .filter((l) => l.text && l.href && l.href !== "#" && !l.href.startsWith("javascript:") && !navLinkSet.has(l.text));
+
   return {
     headings,
     navLinks,
-    bodyText: document.body.innerText.slice(0, 8000),
+    // innerText is layout-aware: it applies CSS display rules so adjacent inline
+    // elements (spans, etc.) get correct spacing, unlike raw DOM text extraction.
+    bodyText: document.body.innerText,
+    pageLinks,
   };
 }

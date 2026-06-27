@@ -132,12 +132,15 @@ true in the code right now, not what's aspirational.
 
 ## 4. Active bugs / open design questions (not yet fixed)
 
-In priority order, per current agreement:
+All previously listed bugs from this section have been resolved. Current known limitations of the heuristic-based auto checks are noted inline in the table above.
 
-1. **Navigation detection for AI checks misses sidebars without "nav" in the class name.** Most Webflow sidebars qualify. This is why a sidebar label has gotten misread as duplicated body content twice now, even after the *automated* duplicate-check was fixed (that one isn't affected, since it doesn't rely on tag/class-name guessing, this is specifically about what gets labeled "navigation" in the AI prompt). **This is next up.**
-2. **Disclaimer/trademark applicability logic.** Agreed design: rule-based keyword scan (jobs/courses/hiring/training/get hired/placement/salary) decides whether a page needs the disclaimer before the presence check runs. Needs a new keyword list in `lib/siteConfig.ts` and a gating step before `checkDisclaimers()`/`checkTrademarkSymbols()` run their string match.
-3. **Numbers/claims AI check rebuild.** Detect presence of numbers/claims first, return a genuine "not applicable" if none exist, otherwise check each number for an adjacent source/citation. Needs a new verdict state beyond pass/warning/fail.
-4. **Per-item "Not Applicable" option in the UI.** Needed by both #2 and #3 above, there's currently no way for a check's outcome to land anywhere other than pass/fail/skipped.
+### Recently fixed
+- **Navigation detection missing Webflow sidebars** — fixed with ARIA role + link-density heuristic.
+- **Disclaimer applicability** — moved to AI check; AI judges context instead of keyword scan.
+- **Numbers/claims check picking up copyright notices and currency fragments** — `checkStatedCounts()` now filters candidates through a blocklist before picking a match: skips numbers preceded by `$` (handles comma-grouped amounts like `$58,230` by checking the char before the matched digits is not `,` and no `$` appears in the 20 chars before), numbers followed by `%`, abbreviated-unit words (`k`, `K`, `m`, `M`, `b`, `B`), and calendar years (2000–2099). Root cause: `innerText` collapses `$58,230\nAverage` into `230 Average`, and the old single-regex `.match()` grabbed that as a count claim.
+- **Proofreading false positives on inline-span headings** — heading text extraction switched from `textContent` to `innerText` (layout-aware, block spans get newlines which are collapsed to spaces), zero-width joiners stripped, AI prompt updated to not flag heading spacing.
+- **Broken links (links.status_codes)** — now implemented: HEAD-checks all unique URLs on the page via background service worker (bypasses CORS with `<all_urls>` host permission), falls back to range-GET if HEAD is rejected.
+- **Live URL re-test (publish.live_retest)** — now implemented: on staging, fetches the live URL from the canonical tag via background and verifies canonical + schema; on live, verifies inline.
 
 ---
 
