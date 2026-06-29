@@ -10,6 +10,7 @@ export async function callClaude(apiKey: string, prompt: string, model = "claude
     body: JSON.stringify({
       model,
       max_tokens: 1024,
+      temperature: 0,
       messages: [{ role: "user", content: prompt }],
     }),
   });

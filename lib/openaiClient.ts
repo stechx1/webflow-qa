@@ -7,6 +7,7 @@ export async function callOpenAI(apiKey: string, prompt: string, model = "gpt-4o
     },
     body: JSON.stringify({
       model,
+      temperature: 0,
       messages: [{ role: "user", content: prompt }],
     }),
   });

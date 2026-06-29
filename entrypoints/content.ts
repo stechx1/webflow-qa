@@ -74,7 +74,7 @@ function checkDuplicateComponents(groups: Map<string, Element[]>): AutoCheckResu
     result:
       list.length === 0
         ? `Checked ${checkedGroups} repeated component group(s) on the page, no duplicate text found.`
-        : list.slice(0, 5).join(" "),
+        : `${list.length} duplicate(s) found:\n${bulletList(list)}`,
   };
 }
 
@@ -171,13 +171,19 @@ function checkTrademarkSymbols(): AutoCheckResult {
   return {
     id,
     status: issues.length === 0 ? "pass" : "fail",
-    result: issues.length === 0 ? "Configured trademark terms have consistent symbols (or aren't present on this page)." : issues.join(" "),
+    result: issues.length === 0 ? "Configured trademark terms have consistent symbols (or aren't present on this page)." : `${issues.length} term(s) with inconsistent symbols:\n${bulletList(issues)}`,
   };
 }
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
   return haystack.split(needle).length - 1;
+}
+
+function bulletList(items: string[], max = 8): string {
+  const shown = items.slice(0, max);
+  const rest = items.length - shown.length;
+  return shown.map((i) => `• ${i}`).join("\n") + (rest > 0 ? `\n• …and ${rest} more` : "");
 }
 
 
@@ -217,7 +223,7 @@ function checkEyebrowsAndStats(): AutoCheckResult {
     result:
       issues.length === 0
         ? "No stat numbers or eyebrow labels found misused as headings."
-        : `${issues.length} heading(s) look like stat numbers or eyebrow labels: ${issues.slice(0, 5).join("; ")}`,
+        : `${issues.length} heading(s) misused as stat numbers or eyebrow labels:\n${bulletList(issues)}`,
   };
 }
 
@@ -236,7 +242,7 @@ function checkTableCellHeadings(): AutoCheckResult {
   return {
     id,
     status: "fail",
-    result: `${inCells.length} heading(s) found inside table cells — use <td>/<th> text directly instead: ${examples.join("; ")}`,
+    result: `${inCells.length} heading(s) found inside table cells — use <td>/<th> text directly:\n${bulletList(examples)}`,
   };
 }
 
@@ -312,7 +318,7 @@ function checkFaqMatch(): AutoCheckResult {
     result:
       mismatches.length === 0
         ? `All ${faqPairs.length} FAQ schema entries match visible page text exactly.`
-        : `${mismatches.length} of ${faqPairs.length} FAQ schema entries don't appear verbatim in the visible text: ${mismatches.map((m) => `"${m.q.slice(0, 50)}"`).join(", ")}`,
+        : `${mismatches.length} of ${faqPairs.length} FAQ schema entries don't match visible text:\n${bulletList(mismatches.map((m) => `"${m.q.slice(0, 60)}"`))}`,
   };
 }
 
@@ -395,14 +401,14 @@ async function checkBrokenLinks(): Promise<AutoCheckResult> {
     return { id, status: "pass", result: `Checked ${urls.length} link(s): ${ok} OK${note}.` };
   }
 
-  const list = broken.slice(0, 5).map((r) => {
+  const brokenItems = broken.map((r) => {
     const short = r.url.replace(/^https?:\/\/[^/]+/, "").slice(0, 60) || r.url.slice(0, 60);
     return `${short} (${r.status})`;
   });
   return {
     id,
     status: "fail",
-    result: `${broken.length} broken link(s) found: ${list.join(", ")}${broken.length > 5 ? ` … and ${broken.length - 5} more` : ""}`,
+    result: `${broken.length} broken link(s) found:\n${bulletList(brokenItems)}`,
   };
 }
 
@@ -456,27 +462,55 @@ async function runAutoChecks(): Promise<AutoCheckResult[]> {
 
   // --- Structure: dead/placeholder CTA links ---
   const allLinks = [...document.querySelectorAll("a")];
+
+  // innerText gives layout-aware text (block children separated by newlines, not concatenated).
+  // Collapse to single line and cap length so Link Block cards don't produce a wall of text.
+  function linkLabel(a: HTMLAnchorElement): string {
+    const raw = ((a as HTMLElement).innerText || a.textContent || "").replace(/\s+/g, " ").trim();
+    const label = raw.length > 60 ? raw.slice(0, 57) + "…" : raw;
+    return label || "(no text)";
+  }
+
   const suspiciousLinks = allLinks.filter((a) => {
     const href = a.getAttribute("href") ?? "";
     return !href || href === "#" || href.includes("webflow.io");
   });
+
+  const placeholderLinks = suspiciousLinks.filter((a) => {
+    const href = a.getAttribute("href") ?? "";
+    return !href || href === "#";
+  });
+  const stagingLinks = suspiciousLinks.filter((a) =>
+    (a.getAttribute("href") ?? "").includes("webflow.io")
+  );
+
+  const formatLinks = (links: Element[]) =>
+    links.slice(0, 8).map((a) => `• ${linkLabel(a as HTMLAnchorElement)}`).join("\n")
+    + (links.length > 8 ? `\n• …and ${links.length - 8} more` : "");
+
   results.push({
     id: "structure.cta",
     status: suspiciousLinks.length === 0 ? "pass" : "fail",
     result:
       suspiciousLinks.length === 0
         ? "No dead/placeholder links found."
-        : `${suspiciousLinks.length} suspicious link(s): ${suspiciousLinks.map((a) => a.textContent?.trim() || "(no text)").join(", ")}`,
+        : `${suspiciousLinks.length} link(s) with missing or '#' href:\n${formatLinks(suspiciousLinks)}`,
   });
   results.push({
     id: "links.placeholder",
-    status: suspiciousLinks.filter((a) => a.getAttribute("href") === "#" || !a.getAttribute("href")).length === 0 ? "pass" : "fail",
-    result: "See structure.cta for detail.",
+    status: placeholderLinks.length === 0 ? "pass" : "fail",
+    result:
+      placeholderLinks.length === 0
+        ? "No '#' placeholder links found."
+        : `${placeholderLinks.length} link(s) using '#' or empty href:\n${formatLinks(placeholderLinks)}`,
   });
   results.push({
     id: "links.staging",
-    status: suspiciousLinks.filter((a) => (a.getAttribute("href") ?? "").includes("webflow.io")).length === 0 ? "pass" : "fail",
-    result: "See structure.cta for detail.",
+    status: stagingLinks.length === 0 ? "pass" : "fail",
+    result:
+      stagingLinks.length === 0
+        ? "No staging/webflow.io links found."
+        : `${stagingLinks.length} link(s) pointing to webflow.io:\n${formatLinks(stagingLinks)}`,
   });
 
   // --- Broken links: HEAD-check every unique URL via background (bypasses CORS) ---
@@ -648,8 +682,9 @@ function checkContrast(): AutoCheckResult {
     const isLarge = fontSize >= 24 || (fontSize >= 18.66 && parseInt(style.fontWeight, 10) >= 700);
     const threshold = isLarge ? 3 : 4.5; // WCAG AA
 
-    if (ratio < threshold && failures.length < 8) {
-      failures.push(`"${text.slice(0, 30)}${text.length > 30 ? "…" : ""}" (${ratio.toFixed(2)}:1, needs ${threshold}:1)`);
+    if (ratio < threshold && failures.length < 10) {
+      const label = text.length > 40 ? text.slice(0, 37) + "…" : text;
+      failures.push(`"${label}" — ${ratio.toFixed(2)}:1 (needs ${threshold}:1)`);
     }
   }
 
@@ -659,7 +694,7 @@ function checkContrast(): AutoCheckResult {
     result:
       failures.length === 0
         ? `Checked ${checked} text element(s) against WCAG AA, all passed.`
-        : `${failures.length} element(s) below WCAG AA contrast: ${failures.join(", ")}`,
+        : `${failures.length} element(s) below WCAG AA contrast:\n${bulletList(failures)}`,
   };
 }
 
@@ -695,6 +730,52 @@ function contrastRatio(a: [number, number, number, number], b: [number, number, 
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+
+// Walks a DOM subtree and emits text with [→href] annotations directly after each
+// link, so the AI sees the source URL immediately next to the content it belongs to
+// rather than in a separate flat list with no positional relationship.
+// checkVisibility=true skips display:none/hidden elements (for visible body text).
+// checkVisibility=false captures everything (for already-hidden subtrees).
+function extractTextWithLinks(root: Element, checkVisibility: boolean): string {
+  const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "DD", "DIV",
+    "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM",
+    "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN",
+    "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "HEAD"]);
+  const parts: string[] = [];
+
+  function walk(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent || "");
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    if (SKIP_TAGS.has(el.tagName)) return;
+
+    if (checkVisibility) {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return;
+    }
+
+    const isBlock = BLOCK_TAGS.has(el.tagName);
+    if (isBlock) parts.push("\n");
+
+    for (const child of el.childNodes) walk(child);
+
+    if (el.tagName === "A") {
+      const href = (el as HTMLAnchorElement).getAttribute("href") || "";
+      if (href && href !== "#" && !/^(javascript|mailto|tel):/i.test(href)) {
+        parts.push(` [→${href}]`);
+      }
+    }
+
+    if (isBlock) parts.push("\n");
+  }
+
+  walk(root);
+  return parts.join("").replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 function getPageStructure() {
   const headings = [...document.querySelectorAll("h1,h2,h3,h4")]
@@ -735,17 +816,71 @@ function getPageStructure() {
   const navLinks = [...new Set([...selectorLinks, ...densityLinks])];
 
   // All non-nav, non-placeholder links on the page — used by AI to verify citations.
+  // Each link includes the surrounding container text so the AI can connect a link
+  // to the specific stat or claim it sits next to, rather than seeing them as unrelated.
   const navLinkSet = new Set(navLinks);
   const pageLinks = [...document.querySelectorAll("body a[href]")]
-    .map((a) => ({ text: (a.textContent || "").trim(), href: a.getAttribute("href") || "" }))
+    .map((a) => {
+      const text = (a.textContent || "").trim();
+      const href = a.getAttribute("href") || "";
+
+      // Walk up the DOM to find the nearest container that holds meaningful context
+      // beyond just the link text itself (i.e. the stat card or section it lives in).
+      let contextEl: Element | null = a.parentElement;
+      while (contextEl && contextEl !== document.body) {
+        const containerText = (contextEl.textContent || "").replace(/\s+/g, " ").trim();
+        if (containerText.length > text.length + 15) break;
+        contextEl = contextEl.parentElement;
+      }
+      const context = contextEl
+        ? (contextEl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 150)
+        : undefined;
+
+      return { text, href, context };
+    })
     .filter((l) => l.text && l.href && l.href !== "#" && !l.href.startsWith("javascript:") && !navLinkSet.has(l.text));
 
   return {
     headings,
     navLinks,
-    // innerText is layout-aware: it applies CSS display rules so adjacent inline
-    // elements (spans, etc.) get correct spacing, unlike raw DOM text extraction.
-    bodyText: document.body.innerText,
+    bodyText: extractTextWithLinks(document.body, true),
+    hiddenText: getHiddenText(),
     pageLinks,
   };
+}
+
+// Extracts text from hidden subtrees (tabs, modals, accordions, off-screen slides).
+// Walks the DOM depth-first; when it finds the outermost display:none container it
+// grabs the full textContent and stops recursing (no duplication).
+// Capped by total characters, not chunk count, so one large mobile-nav overlay
+// can't fill the budget and silently prevent tab/modal content from being captured.
+function getHiddenText(): string {
+  const chunks: string[] = [];
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "HEAD", "META", "LINK"]);
+  const MAX_CHARS = 10_000;
+  let totalChars = 0;
+
+  function walk(el: Element) {
+    if (totalChars >= MAX_CHARS) return;
+    if (SKIP_TAGS.has(el.tagName)) return;
+
+    const style = window.getComputedStyle(el);
+    const isHidden = style.display === "none" || style.visibility === "hidden";
+
+    if (isHidden) {
+      // Use the annotated extractor so source links inside hidden tabs/modals
+      // appear inline next to their stats, not in a separate disconnected list.
+      const text = extractTextWithLinks(el, false);
+      if (text.length >= 20) {
+        chunks.push(text);
+        totalChars += text.length;
+      }
+      return; // don't recurse — extractor already covered the whole subtree
+    }
+
+    for (const child of el.children) walk(child);
+  }
+
+  walk(document.body);
+  return chunks.join("\n\n---\n\n");
 }
